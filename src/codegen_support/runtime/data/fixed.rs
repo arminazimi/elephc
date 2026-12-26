@@ -1256,6 +1256,7 @@ pub(crate) fn emit_runtime_data_fixed(
     // that writes nothing at all before throwing, where the output still begins with "\n".
     out.push_str(".globl _uncaught_exc_prefix\n_uncaught_exc_prefix:\n    .ascii \"\\nFatal error: Uncaught \"\n");
     out.push_str(".globl _uncaught_exc_sep\n_uncaught_exc_sep:\n    .ascii \": \"\n");
+    out.push_str(&crate::codegen_support::runtime::exceptions::uncaught_called_in_data());
     out.push_str(".globl _uncaught_exc_in\n_uncaught_exc_in:\n    .ascii \" in \"\n");
     out.push_str(".globl _uncaught_exc_colon\n_uncaught_exc_colon:\n    .ascii \":\"\n");
     out.push_str(".globl _uncaught_exc_nl\n_uncaught_exc_nl:\n    .ascii \"\\n\"\n");
@@ -1295,6 +1296,8 @@ pub(crate) fn emit_runtime_data_fixed(
     ] {
         out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .ascii \"{text}\"\n"));
     }
+    // Delimits the file name recorded with the trace of a Throwable from outside the main script.
+    out.push_str(".globl _throwable_file_mark\n_throwable_file_mark:\n    .byte 0\n");
     // Printed only when `__rt_exception_matches` walks into the "metadata never emitted"
     // sentinel, which no correct build should reach — see that helper for why it aborts there
     // instead of answering "no match".
@@ -1461,6 +1464,12 @@ pub(crate) fn emit_runtime_data_fixed(
     {
         out.push_str(&format!(".globl {label}\n{label}:\n    .ascii {message:?}\n"));
     }
+    out.push_str(".globl _generator_msg_running\n_generator_msg_running:\n    .ascii \"Cannot resume an already running generator\"\n");
+    out.push_str(".globl _generator_msg_rewind\n_generator_msg_rewind:\n    .ascii \"Cannot rewind a generator that was already run\"\n");
+    out.push_str(".globl _generator_msg_closed\n_generator_msg_closed:\n    .ascii \"Cannot traverse an already closed generator\"\n");
+    out.push_str(".globl _generator_msg_delegate_aborted\n_generator_msg_delegate_aborted:\n    .ascii \"Generator passed to yield from was aborted without proper return and is unable to continue\"\n");
+    out.push_str(".globl _generator_msg_delegate_running\n_generator_msg_delegate_running:\n    .ascii \"Impossible to yield from the Generator being currently run\"\n");
+    out.push_str(".globl _generator_msg_no_return\n_generator_msg_no_return:\n    .ascii \"Cannot get return value of a generator that hasn't returned\"\n");
     out.push_str(".globl _generator_msg_force_close\n_generator_msg_force_close:\n    .ascii \"Cannot yield from finally in a force-closed generator\"\n");
     out.push_str(".globl _fiber_msg_force_close\n_fiber_msg_force_close:\n    .ascii \"Cannot suspend in a force-closed fiber\"\n");
     out.push_str(".globl _fiber_msg_already_started\n_fiber_msg_already_started:\n    .ascii \"Cannot start a fiber that has already been started\"\n");

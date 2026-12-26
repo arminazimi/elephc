@@ -4562,10 +4562,11 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         // An existing reference can point into an object property whose payload remains raw.
         // Reboxing that shared cell here would make property reads treat a box as an object.
         let source_repr = self.local_type(source).codegen_repr();
+        // eval() can give either name a value of any type, so the shared cell holds `mixed`.
         if !self.is_ref_bound_local(source)
             && (matches!(source_repr, PhpType::Object(_))
-                || (self.eval_reference_snapshots && matches!(source_repr,
-                    PhpType::Array(_) | PhpType::AssocArray { .. } | PhpType::TaggedScalar)))
+                || (self.eval_reference_snapshots && source_repr != PhpType::Mixed
+                    && eval_barrier_can_widen(&source_repr)))
         {
             self.promote_local_mixed_ref_cell(source, span);
         }

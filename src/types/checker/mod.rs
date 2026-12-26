@@ -2165,6 +2165,16 @@ fn apply_reference_property_promotions(checker: &mut Checker) -> Vec<PhpType> {
         }).collect::<Vec<_>>();
         checker.reference_property_promotions.extend(candidates);
     }
+    // Evaluated code can also take a reference to an untyped property, which then holds anything.
+    if checker.program_contains_eval {
+        let untyped = checker.classes.iter().filter(|(_, info)| !info.is_internal).flat_map(|(name, info)| {
+            info.properties.iter().enumerate()
+                .filter(|(slot, (property, _))| !info.property_slot_is_declared(*slot, property))
+                .map(|(_, (property, _))| (name.clone(), property.clone()))
+        }).collect::<Vec<_>>();
+        checker.reference_property_storage_widenings.extend(untyped.iter().cloned());
+        checker.reference_property_promotions.extend(untyped);
+    }
     let widenings = std::mem::take(&mut checker.reference_property_storage_widenings);
     for (access_class, prop) in widenings {
         let mut declaring = checker

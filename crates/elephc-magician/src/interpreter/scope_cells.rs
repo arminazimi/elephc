@@ -149,6 +149,7 @@ fn set_scope_cell_unchecked(
             let previous = values.reference_replace(reference, cell)?;
             context.copy_array_metadata(cell, reference);
             mark_scope_binding_changed(context, scope, &name)?;
+            publish_reference_to_compiled_statics(reference, context, values)?;
             let mut released = vec![previous];
             if ownership == ScopeCellOwnership::Owned { released.push(cell); }
             return Ok(released);

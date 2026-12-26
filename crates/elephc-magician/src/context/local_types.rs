@@ -10,10 +10,33 @@
 use super::*;
 use crate::ffi::array_references::{register_array_reference_cell, ArrayReferenceCellLifetime};
 
+/// One typed compiled property bound to a reference: its runtime cell, label and type.
+#[derive(Clone)]
+pub(crate) struct EvalPropertyBinding {
+    /// Unowned address of the property's reference cell, or zero when it cannot be queried.
+    pub(crate) cell: usize,
+    /// PHP's `Class::$name`.
+    pub(crate) property: String,
+    pub(crate) ty: EvalParameterType,
+    /// Position among all property bindings; zero until the context records it.
+    pub(crate) order: u64,
+}
+
 /// Contracts attached to one live reference allocation, independent of its variable names.
 pub(super) struct EvalLocalReferenceTypes {
     types: Vec<EvalParameterType>,
+    /// The typed compiled properties bound to this storage, most recent last.
+    properties: Vec<EvalPropertyBinding>,
     lifetime: ArrayReferenceCellLifetime,
+}
+
+/// Returns whether an alias slot kept pointing at the same reference cell.
+pub(crate) fn same_reference_cell(
+    previous: Option<&EvalReferenceTarget>, current: Option<&EvalReferenceTarget>,
+) -> bool {
+    matches!((previous, current),
+        (Some(EvalReferenceTarget::Cell { cell: previous }), Some(EvalReferenceTarget::Cell { cell: current }))
+            if previous == current)
 }
 
 impl ElephcEvalContext {
@@ -23,11 +46,38 @@ impl ElephcEvalContext {
         if types.is_empty() { return; }
         let address = cell.as_ptr() as usize;
         let entry = self.local_reference_types.entry(address).or_insert_with(|| EvalLocalReferenceTypes {
-            types: Vec::new(), lifetime: register_array_reference_cell(address, &self.local_reference_retirements),
+            types: Vec::new(), properties: Vec::new(),
+            lifetime: register_array_reference_cell(address, &self.local_reference_retirements),
         });
         for ty in types {
             if !entry.types.contains(ty) { entry.types.push(ty.clone()); }
         }
+    }
+
+    /// Records that a typed compiled property shares `wrapper`, so writes to it keep that type
+    /// for as long as the property still holds it.
+    pub(crate) fn bind_reference_property(&mut self, wrapper: RuntimeCellHandle, mut binding: EvalPropertyBinding) {
+        binding.order = self.next_alias_order();
+        for address in self.local_reference_retirements.take() { self.local_reference_types.remove(&address); }
+        let address = wrapper.as_ptr() as usize;
+        let entry = self.local_reference_types.entry(address).or_insert_with(|| EvalLocalReferenceTypes {
+            types: Vec::new(), properties: Vec::new(),
+            lifetime: register_array_reference_cell(address, &self.local_reference_retirements),
+        });
+        entry.properties.retain(|known| known.cell != binding.cell || known.property != binding.property);
+        entry.properties.push(binding);
+    }
+
+    /// Returns the next position in the order properties were bound to references.
+    pub(crate) fn next_alias_order(&mut self) -> u64 {
+        self.alias_order += 1;
+        self.alias_order
+    }
+
+    /// Returns the typed properties ever bound to the exact live reference allocation.
+    pub(crate) fn reference_properties(&self, wrapper: RuntimeCellHandle) -> Vec<EvalPropertyBinding> {
+        self.local_reference_types.get(&(wrapper.as_ptr() as usize)).filter(|entry| entry.lifetime.is_live())
+            .map(|entry| entry.properties.clone()).unwrap_or_default()
     }
 
     /// Returns only the contracts belonging to the exact live reference allocation.

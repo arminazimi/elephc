@@ -226,6 +226,15 @@ pub(super) fn try_lower_array_access_runtime_call(
     };
     match dispatch {
         ArrayAccessRuntimeDispatch::Concrete(class_name) => {
+            if method_name == "append"
+                && crate::types::builtin_classes::appends_to_native_fixed_array(
+                    &class_name,
+                    &ctx.module.class_infos,
+                )
+            {
+                super::exceptions::emit_error(ctx, "[] operator not supported for SplFixedArray");
+                return Ok(Some(()));
+            }
             let native_operation = match method_name {
                 "offsetGet" => Some(elephc_builtin_contract::ObjectDimension::Get),
                 "offsetSet" => Some(elephc_builtin_contract::ObjectDimension::Set),
@@ -241,7 +250,7 @@ pub(super) fn try_lower_array_access_runtime_call(
                 } else {
                     method_name
                 };
-            if let Some(intrinsic) = runtime_backed_instance_intrinsic(&class_name, concrete_method)
+            if let Some(intrinsic) = runtime_backed_instance_intrinsic(ctx, &class_name, concrete_method)
             {
                 lower_instance_runtime_intrinsic(
                     ctx,
@@ -373,7 +382,10 @@ pub(super) fn lower_boxed_array_access_interface_call(
     emit_ref_arg_writebacks_guarding_result(ctx, &call_args, inst.result, false)
 }
 
-/// Emits the concrete method body backing a PHP object runtime fallback.
+/// Calls the PHP method backing an object runtime fallback such as `count($o)` or `$o[$k]`.
+///
+/// The receiver's static class is only a bound, so an override in a subclass runs, exactly as it
+/// does for the equivalent explicit method call.
 pub(in crate::codegen) fn lower_runtime_object_method_call(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
@@ -397,7 +409,7 @@ pub(in crate::codegen) fn lower_runtime_object_method_call(
     )?;
     let caller_stack_pad_bytes = direct_call_stack_pad_bytes(ctx, call_args.overflow_bytes);
     abi::emit_reserve_temporary_stack(ctx.emitter, caller_stack_pad_bytes);
-    emit_direct_resolved_method_call(ctx, &target)?;
+    emit_resolved_method_call(ctx, &target)?;
     abi::emit_release_temporary_stack(ctx.emitter, caller_stack_pad_bytes);
     abi::emit_release_temporary_stack(ctx.emitter, call_args.overflow_bytes);
     store_runtime_object_call_result(ctx, inst, &target.return_ty)?;

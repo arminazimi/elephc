@@ -267,18 +267,31 @@ fn lower_array_push_inner(ctx: &mut LoweringContext<'_, '_>, array: &str, value:
     }
     emit_array_append_operation(ctx, op, array_value, value, span);
     finish_hash_local_write(ctx, array, array_value, hash_storeback, span);
-    release_persisted_string_operand(ctx, value, span);
+    if op == Op::RuntimeCall {
+        // An object's `offsetSet()` borrows its argument like any other call.
+        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    } else {
+        release_persisted_string_operand(ctx, value, span);
+    }
 }
 
 /// Passes a null offset to user ArrayAccess while preserving internal dimension handlers.
+///
+/// The runtime-backed SPL containers take the null offset too: `$list[] = $v` is
+/// `offsetSet(null, $v)` in PHP, which a subclass reached through the container type overrides.
+/// Only a `SplFixedArray` write no override can see stays a bare append, which the backend
+/// rejects with PHP's error.
 fn emit_array_append_operation(
     ctx: &mut LoweringContext<'_, '_>, op: Op, array: LoweredValue,
     value: LoweredValue, span: Span,
 ) {
     let user_array_access = op == Op::RuntimeCall
         && matches!(ctx.builder.value_php_type(array.value).codegen_repr(), PhpType::Object(name)
-            if ctx.interfaces.contains_key(&name)
-                || ctx.classes.get(&name).is_some_and(|info| !info.is_internal));
+            if (ctx.interfaces.contains_key(&name)
+                || ctx.classes.get(&name).is_some_and(|info| !info.is_internal)
+                || crate::types::builtin_classes::spl_native_storage_ancestor(&name, ctx.classes)
+                    .is_some())
+                && !crate::types::builtin_classes::appends_to_native_fixed_array(&name, ctx.classes));
     let operands = if user_array_access {
         let null = ctx.builder.emit_const_null();
         vec![array.value, null, value.value]

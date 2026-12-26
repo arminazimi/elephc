@@ -620,6 +620,9 @@ pub(super) fn lower_static_callable_call(
             // A callable value's method selection is not tracked here.
             let previous_dispatch = ctx.call_guard_dispatch.take();
             let previous_call_site = ctx.call_site_span.replace(expr.span);
+            ctx.call_argument_evaluation_scopes.last_mut()
+                .expect("call evaluation scope was just opened")
+                .live_property_reference_arguments = !callback_args.iter().any(is_spread_arg);
             let mut arg_values = lower_callable_value_args(ctx, Some(&signature), callback_args);
             ctx.call_description = previous_description;
             ctx.call_guard_dispatch = previous_dispatch;

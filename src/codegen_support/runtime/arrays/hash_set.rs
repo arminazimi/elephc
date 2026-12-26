@@ -429,6 +429,10 @@ pub fn emit_hash_set(emitter: &mut Emitter) {
     hash_layout::emit_entry_address(emitter, "x12", "x5", "x9");
     emitter.instruction("ldr x0, [x12, #24]");                                  // load the managed reference cell this entry owns
     emitter.instruction("str x0, [sp, #56]");                                   // save the cell across the payload release
+    emitter.instruction("ldr x1, [sp, #24]");                                   // pass the boxed replacement
+    emitter.instruction("bl __rt_reference_constraint_store");                  // convert or refuse it for a typed property's cell
+    emitter.instruction("str x0, [sp, #24]");                                   // keep the value to publish
+    emitter.instruction("ldr x0, [sp, #56]");                                   // reload the managed reference cell
     emitter.instruction("bl __rt_reference_cell_value_release");                // release the value the reference set currently holds
     emitter.instruction("ldr x0, [sp, #56]");                                   // reload the managed reference cell
     emitter.instruction("ldr x13, [sp, #24]");                                  // load the boxed replacement payload
@@ -885,6 +889,11 @@ fn emit_hash_set_linux_x86_64(emitter: &mut Emitter) {
     hash_layout::emit_entry_address(emitter, "r12", "r10", "r11");
     emitter.instruction("mov rax, QWORD PTR [r12 + 24]");                       // load the managed reference cell this entry owns
     emitter.instruction("mov QWORD PTR [rbp - 64], rax");                       // save the cell across the payload release
+    emitter.instruction("mov rdi, rax");                                        // pass the managed reference cell
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 32]");                       // pass the boxed replacement
+    emitter.instruction("call __rt_reference_constraint_store");                // convert or refuse it for a typed property's cell
+    emitter.instruction("mov QWORD PTR [rbp - 32], rax");                       // keep the value to publish
+    emitter.instruction("mov rax, QWORD PTR [rbp - 64]");                       // reload the managed reference cell
     emitter.instruction("call __rt_reference_cell_value_release");              // release the value the reference set currently holds
     emitter.instruction("mov rax, QWORD PTR [rbp - 64]");                       // reload the managed reference cell
     emitter.instruction("mov r13, QWORD PTR [rbp - 32]");                       // load the boxed replacement payload

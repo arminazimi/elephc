@@ -768,7 +768,7 @@ impl Checker {
                         &format!("callable ${}", var),
                     );
                 }
-                return self.check_known_callable_call(
+                return self.check_callable_variable_call(
                     validation_sig,
                     args,
                     expr.span,
@@ -795,7 +795,7 @@ impl Checker {
                     &format!("callable ${}", var),
                 );
             }
-            return self.check_known_callable_call(
+            return self.check_callable_variable_call(
                 &specialized_sig,
                 args,
                 expr.span,

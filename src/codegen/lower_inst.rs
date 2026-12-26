@@ -144,6 +144,7 @@ use exception_instructions::*;
 use fiber_methods::*;
 use generator_instructions::*;
 use globals_constants::*;
+pub(super) use globals_constants::{emit_global_container_address, symbol_holds_boxed_hash};
 use instruction_helpers::*;
 use local_loads::*;
 use local_stores::*;
@@ -211,6 +212,22 @@ pub(super) fn int_condition_suffix(arch: Arch, predicate: CmpPredicate) -> Resul
     }
 }
 
+/// Tells the runtime the writing file's `strict_types` before an array element write.
+///
+/// An entry `unserialize()` shares with a typed property converts or refuses the value inside
+/// the runtime's hash write, which has no other way to know the file.
+fn publish_strict_array_store(ctx: &mut FunctionContext<'_>, inst: &Instruction) {
+    let writes_element = matches!(inst.op,
+        Op::ArraySet | Op::ArraySetMixedKey | Op::ArrayPush | Op::MixedArrayAppend
+            | Op::HashSet | Op::HashSetValue | Op::HashAppend | Op::RuntimeCall);
+    if !writes_element || !ctx.module.checker_hydrates_objects {
+        return;
+    }
+    let scratch = abi::int_result_reg(ctx.emitter);
+    abi::emit_load_int_immediate(ctx.emitter, scratch, i64::from(inst.strict_types));
+    abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_reference_strict_store", 0);
+}
+
 /// Lowers one EIR instruction by opcode.
 pub(super) fn lower_instruction(ctx: &mut FunctionContext<'_>, inst_id: InstId) -> Result<()> {
     ctx.begin_instruction(inst_id);
@@ -219,6 +236,8 @@ pub(super) fn lower_instruction(ctx: &mut FunctionContext<'_>, inst_id: InstId) 
         .instruction(inst_id)
         .cloned()
         .ok_or_else(|| CodegenIrError::missing_entry("instruction", inst_id.as_raw()))?;
+    ctx.strict_store = inst.strict_types;
+    publish_strict_array_store(ctx, &inst);
     core_builtins::prepare_backtrace_call_site(ctx, &inst)?;
     if inst.result.is_some_and(|value| ctx.allocation.rematerialized(value).is_some()) {
         return Ok(());
@@ -421,6 +440,7 @@ pub(super) fn lower_instruction(ctx: &mut FunctionContext<'_>, inst_id: InstId) 
         Op::PropInitialized => objects::lower_prop_initialized(ctx, &inst),
         Op::LoadPropRefCell => objects::lower_load_prop_ref_cell(ctx, &inst),
         Op::LoadPropRefCellChecked => objects::lower_load_prop_ref_cell_checked(ctx, &inst),
+        Op::LoadPropRefCellOrNull => objects::lower_load_prop_ref_cell_or_null(ctx, &inst),
         Op::BindPropertyRefCell => objects::lower_bind_property_ref_cell(ctx, &inst),
         Op::LoadArrayElemRefCell => arrays::lower_load_array_elem_ref_cell(ctx, &inst),
         Op::LoadArrayElemRefCellExisting => arrays::lower_load_array_elem_ref_cell(ctx, &inst),

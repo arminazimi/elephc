@@ -132,3 +132,21 @@ class SharedRequestState
 $sharedStatus = &SharedRequestState::$status;
 eval('function updateSharedStatus(&$status) { $status = "published"; } updateSharedStatus(SharedRequestState::$status);');
 echo $sharedStatus, "\n"; // published
+
+// --- A typed property bound to a reference parameter is written in place ---
+class Tally
+{
+    public int $total = 0;
+}
+function refill(mixed &$value): void
+{
+    try {
+        $value = "nope";         // refused here, like PHP
+    } catch (TypeError $error) {
+        echo "refused\n";
+    }
+    $value = "41";               // converted to int(41) at once
+}
+$tally = new Tally();
+refill($tally->total);
+echo $tally->total, "\n";        // 41

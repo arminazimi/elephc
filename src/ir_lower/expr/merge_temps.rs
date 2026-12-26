@@ -472,17 +472,21 @@ pub(super) fn materialized_expr_type_for_merge(ctx: &LoweringContext<'_, '_>, ex
         ExprKind::BufferNew { element_type, .. } => {
             PhpType::Buffer(Box::new(ctx.type_expr_to_php_type_for_value(element_type)))
         }
+        // A read through a receiver with no statically known class or slot (an untyped parameter,
+        // a magic getter) lowers to a boxed result. The syntactic `int` cast a string, float,
+        // array or object payload into an integer merge slot, or failed in the backend.
         ExprKind::PropertyAccess { object, property } => {
             nullable_pointer_property_type(ctx, object, property)
                 .or_else(|| property_access_expr_type_for_ir(ctx, object, property))
-                .unwrap_or_else(|| fallback_expr_type(expr))
+                .unwrap_or(PhpType::Mixed)
         }
-        // A static property holding one raw word is resolved here: a `?ptr<T>` keeps its null
-        // member through the merge, and a `buffer<T>` or `ptr<T>` keeps its handle or address
-        // instead of the syntactic `int`. Other static reads keep the syntactic answer.
+        // A runtime property name can select any slot, so its payload type is known only at runtime.
+        ExprKind::DynamicPropertyAccess { .. } => PhpType::Mixed,
+        // A static read is typed exactly as its own lowering stamps it: a `?ptr<T>` keeps its null
+        // member through the merge, a `buffer<T>` or `ptr<T>` its handle or address, and a string,
+        // float, array or boxed slot its payload instead of the syntactic `int`.
         ExprKind::StaticPropertyAccess { receiver, property } => {
-            static_property_word_type(ctx, receiver, property, expr)
-                .unwrap_or_else(|| fallback_expr_type(expr))
+            static_property_result_type(ctx, receiver, property, expr)
         }
         // Calls are typed from the return metadata their own lowering uses. The syntactic
         // fallback answers `int` for every call outside its builtin allowlist, and a merge temp

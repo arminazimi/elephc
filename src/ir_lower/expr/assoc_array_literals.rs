@@ -425,18 +425,17 @@ fn assoc_array_literal_value_type_for_ir_unboxed(
         }
         ExprKind::ArrayAccess { array, .. } => array_access_expr_value_type_for_ir(ctx, array)
             .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(value))),
-        ExprKind::PropertyAccess { object, property } => property_access_expr_type_for_ir(
-            ctx,
-            object,
-            property,
-        )
-        .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(value))),
-        // A static buffer or pointer slot holds a raw word the syntactic `int` would cast.
-        ExprKind::StaticPropertyAccess { receiver, property } => {
-            static_property_word_type(ctx, receiver, property, value)
-                .map(ir_array_storage_type)
-                .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(value)))
+        // An unresolved receiver or runtime name reads as a boxed result, whatever the slot's
+        // default suggests: an `int` entry stamp would cast the payload away.
+        ExprKind::PropertyAccess { object, property } => {
+            property_access_expr_type_for_ir(ctx, object, property).unwrap_or(PhpType::Mixed)
         }
+        ExprKind::DynamicPropertyAccess { .. } => PhpType::Mixed,
+        // A static read is stamped with the type its lowering loads: the syntactic `int` cast
+        // buffer handles, pointers and boxed or non-int payloads.
+        ExprKind::StaticPropertyAccess { receiver, property } => materializable_array_element_type(
+            static_property_result_type(ctx, receiver, property, value),
+        ),
         // A call through a runtime callable (`$f()`, `($arr[0])()`) has no syntactic return
         // type: `infer_expr_type_syntactic` answers `Int` for it, which would stamp the
         // literal with an integer element and cast away (or release) the returned string or

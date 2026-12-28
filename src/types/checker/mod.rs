@@ -77,6 +77,7 @@ use crate::types::{
 };
 
 pub use inference::{infer_expr_type_syntactic, infer_return_type_syntactic};
+pub(crate) use loop_flow::type_may_be_null;
 pub(crate) use loop_storage::{loop_assigned_local_names, loop_null_assigned_local_names};
 pub(crate) use inference::closure_body_uses_this;
 pub(crate) use builtin_types::InterfaceDeclInfo;
@@ -132,8 +133,11 @@ pub(crate) struct Checker {
     /// Functions whose body is currently being checked.
     ///
     /// Recursive calls may use their provisional signature, but must not re-specialize the same
-    /// declaration while it is in flight.
+    /// declaration while it is in flight; `in_flight_param_types` records what they pass.
     pub resolving_functions: HashSet<String>,
+    /// Parameter types of an in-flight function joined with the arguments of recursive calls that
+    /// disagree with them. `resolve_function_signature` takes the entry and walks the body again.
+    pub in_flight_param_types: HashMap<String, Vec<(String, PhpType)>>,
     /// Functions a real call site invoked with an argument list.
     ///
     /// Membership in `functions` cannot answer this: a first-class callable reference (`h(...)`)
@@ -199,6 +203,9 @@ pub(crate) struct Checker {
     /// These expressions describe engine-provided values, not caller-owned lvalues, so they
     /// must not publish reference aliases or boxed write-back metadata.
     pub internal_callback_binding: bool,
+    /// Set while an array builtin's callback is checked against its element type: PHP converts
+    /// scalars there in coercive mode, whatever the calling file declares.
+    pub coerces_array_callback_scalars: bool,
     /// Tracks which undeclared function parameters have already had their type
     /// adopted from a real call site, keyed by (function_name, param_index). The
     /// first such call adopts the actual argument type; later disagreeing calls
@@ -944,6 +951,9 @@ pub(crate) struct Checker {
     /// Whether any checked body contains eval. Runtime fragments can write missing names on AOT
     /// objects even when no equivalent property mutation is visible in the source AST.
     pub program_contains_eval: bool,
+    /// Variables some array element binds by reference (`&$name`). A property aliased by one is
+    /// stored boxed, so the element can share its cell.
+    pub(crate) array_referenced_names: HashSet<String>,
     /// Whether the program can build objects of its own classes from data it does not write
     /// itself (`unserialize()`, session decoding, `eval()`): see
     /// `schema::property_default_selectors::program_can_hydrate_objects`. Every untyped instance

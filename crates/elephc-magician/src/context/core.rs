@@ -35,6 +35,9 @@ pub struct ElephcEvalContext {
     pub(super) abi_version: u32,
     pub(super) abi_owner_count: usize,
     pub(super) teardown_active: bool,
+    /// Set once the owning activation ended while instances of eval classes were still alive.
+    /// The context then owns itself until the last of them is released.
+    pub(crate) kept_for_instances: bool,
     pub(super) native_catalog_generation: u64,
     pub(super) native_catalog_ready: bool,
     pub(super) native_catalog_registration_failed: bool,
@@ -157,6 +160,7 @@ impl ElephcEvalContext {
             abi_version: ABI_VERSION,
             abi_owner_count: 1,
             teardown_active: false,
+            kept_for_instances: false,
             native_catalog_generation: 0,
             native_catalog_ready: false,
             native_catalog_registration_failed: false,
@@ -265,6 +269,7 @@ impl ElephcEvalContext {
             abi_version,
             abi_owner_count: 1,
             teardown_active: false,
+            kept_for_instances: false,
             native_catalog_generation: 0,
             native_catalog_ready: false,
             native_catalog_registration_failed: false,
@@ -378,6 +383,31 @@ impl ElephcEvalContext {
             .checked_add(1)
             .ok_or(EvalStatus::RuntimeFatal)?;
         Ok(())
+    }
+
+    /// Keeps a context alive past its activation while it still describes live instances.
+    ///
+    /// PHP declarations and objects outlive the function that ran `eval()`, so the metadata
+    /// an escaped instance needs must too.
+    pub(crate) fn keep_for_instances(&mut self) {
+        if !self.kept_for_instances && !self.dynamic_objects.is_empty() && self.retain_abi_owner().is_ok() {
+            self.kept_for_instances = true;
+        }
+    }
+
+    /// Reports whether any instance of a class this context declared is still alive.
+    pub(crate) fn has_dynamic_instances(&self) -> bool {
+        !self.dynamic_objects.is_empty()
+    }
+
+    /// Reports whether this context outlived its activation for its live instances.
+    pub(crate) fn is_kept_for_instances(&self) -> bool {
+        self.kept_for_instances
+    }
+
+    /// Reports whether a context kept for escaped instances has seen the last one released.
+    pub(crate) fn has_outlived_instances(&self) -> bool {
+        self.kept_for_instances && self.dynamic_objects.is_empty()
     }
 
     /// Reports whether a deferred context acquired a new opaque ABI callback owner.

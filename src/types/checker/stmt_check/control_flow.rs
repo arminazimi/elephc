@@ -431,17 +431,23 @@ impl Checker {
                     // An instantiation inferred THIS round is not in the class table yet; the
                     // next monomorphization round checks the loop against the spliced class.
                     let pending = self.awaits_generic_instantiation(class_name);
-                    if !pending && !self.object_type_implements_iterable(class_name) {
+                    // A plain object iterates the properties visible from here. By reference
+                    // that would need a reference cell per property, which is not available.
+                    let plain = !pending && !self.object_type_implements_iterable(class_name);
+                    if plain && *value_by_ref {
                         return Err(CompileError::new(
                             stmt.span,
                             &format!(
-                                "foreach over object requires {} to implement Iterator or IteratorAggregate",
+                                "foreach by reference over object requires {} to implement Iterator or IteratorAggregate",
                                 class_name
                             ),
                         ));
                     }
-                    let (key_ty, value_ty) =
-                        self.foreach_object_key_value_types(class_name, array);
+                    let (key_ty, value_ty) = if plain {
+                        (PhpType::Mixed, PhpType::Mixed)
+                    } else {
+                        self.foreach_object_key_value_types(class_name, array)
+                    };
                     self.bind_foreach_iteration(array, value_var, value_ty,
                         key_var.as_deref().map(|name| (name, key_ty)), retired_value, env);
                     self.clear_foreach_callable_metadata(value_var);
@@ -516,7 +522,9 @@ impl Checker {
                 // the foreach value variable joins with its real element type.
                 let loop_event_marker = self.loop_event_log.len();
                 stabilize_loop_storage(self, stmt.span, body, None, None, env, None);
+                let null_store_marker = self.loop_event_log.len();
                 let errors = self.check_break_continue_target_body(stmt, body, env, loop_event_marker);
+                self.publish_loop_null_stores(stmt.span, null_store_marker);
                 self.end_foreach_views(bound_views);
                 self.callable_array_targets.clear();
                 self.callable_array_target_versions.clear();
@@ -895,6 +903,7 @@ impl Checker {
                 self.boxed_ref_aliased_locals.clear();
                 let loop_event_marker = self.loop_event_log.len();
                 stabilize_loop_storage(self, stmt.span, body, None, Some(condition), env, None);
+                let null_store_marker = self.loop_event_log.len();
                 let flow = self.snapshot_loop_flow(env);
                 self.begin_loop_flow(flow, false, !crate::termination::expr_is_truthy_literal(condition));
                 self.merge_loop_pre_scan_events(loop_event_marker);
@@ -904,6 +913,7 @@ impl Checker {
                 if let Err(error) = self.infer_type_with_assignment_effects(condition, &mut tail_env) {
                     errors.extend(error.flatten());
                 }
+                self.publish_loop_null_stores(stmt.span, null_store_marker);
                 self.record_loop_tail_end(&tail_env, backedge.is_some());
                 if backedge.is_some() { *env = tail_env; }
                 let frame = self.pop_loop_flow();
@@ -922,6 +932,7 @@ impl Checker {
                 // reads and `?int &$v` acceptances are merged into the frame once it exists.
                 let loop_event_marker = self.loop_event_log.len();
                 stabilize_loop_storage(self, stmt.span, body, None, Some(condition), env, None);
+                let null_store_marker = self.loop_event_log.len();
                 self.infer_type_with_assignment_effects(condition, env)?;
                 let flow = self.snapshot_loop_flow(env);
                 // The condition is re-evaluated before every iteration, so a guard on it
@@ -943,6 +954,7 @@ impl Checker {
                 self.begin_loop_flow(flow, can_exit, can_exit);
                 self.merge_loop_pre_scan_events(loop_event_marker);
                 let errors = self.check_loop_body(body, env);
+                self.publish_loop_null_stores(stmt.span, null_store_marker);
                 let frame = self.pop_loop_flow();
                 for saved_origin in saved_origins.into_iter().rev() {
                     self.exit_flow_narrowing(saved_origin);
@@ -1026,7 +1038,9 @@ impl Checker {
                 // The rest of the arm re-walks this same body, so the counter stays registered
                 // through it — the storage decision must not come out differently on the second
                 // walk than on the first — and is restored on every exit, error paths included.
+                let null_store_marker = self.loop_event_log.len();
                 let outcome = self.check_for_tail(condition.as_ref(), update.as_deref(), body, env, loop_event_marker);
+                self.publish_loop_null_stores(stmt.span, null_store_marker);
                 self.callable_array_targets.clear();
                 self.callable_array_target_versions.clear();
                 self.packed_loop_counter = saved_packed_counter;

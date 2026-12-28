@@ -168,7 +168,7 @@ impl Checker {
                 // `__rt_php_compare`'s two-string leg already implements. Rejecting them
                 // made the ordinary character-range idiom (`$c >= '0' && $c <= '9'`) a
                 // compile error and pushed callers onto `ord()` (issue #507).
-                let strings_ok = orders_as_strings(&lt, &rt);
+                let strings_ok = self.orders_as_strings_or_stringable(&lt, &rt);
                 let object_null = crate::types::object_operators::null_comparison_allowed(&lt, &rt);
                 if !numeric_ok && !datetime_ok && !strings_ok && !object_null {
                     return Err(CompileError::new(
@@ -208,7 +208,7 @@ impl Checker {
                 // `<=>` is the same ordering as `<` and `>`, only reported as -1/0/1, so it
                 // accepts the same two-string pair rather than leaving `"a" <=> "b"` a
                 // compile error while `"a" < "b"` works (issue #507).
-                let strings_ok = orders_as_strings(&lt, &rt);
+                let strings_ok = self.orders_as_strings_or_stringable(&lt, &rt);
                 let object_null = crate::types::object_operators::null_comparison_allowed(&lt, &rt);
                 if !numeric_ok && !datetime_ok && !strings_ok && !object_null {
                     return Err(CompileError::new(
@@ -1748,6 +1748,21 @@ fn is_numeric_operand_type(checker: &Checker, ty: &PhpType) -> bool {
             | PhpType::Void
             | PhpType::Mixed
     ) || checker.is_union_with_mixed_numeric_dispatch(ty)
+}
+
+impl Checker {
+    /// Returns `true` for the string ordering pairs, and for a Stringable object beside a string
+    /// or a `mixed` value, which PHP orders as the string the object converts to.
+    fn orders_as_strings_or_stringable(&self, lt: &PhpType, rt: &PhpType) -> bool {
+        let stringable = |object: &PhpType, other: &PhpType| {
+            matches!(other, PhpType::Str | PhpType::Mixed)
+                && matches!(object, PhpType::Object(name)
+                    if self.classes.get(name).is_some_and(|info| info
+                        .method_visibilities
+                        .contains_key(&crate::names::php_symbol_key("__toString"))))
+        };
+        orders_as_strings(lt, rt) || stringable(lt, rt) || stringable(rt, lt)
+    }
 }
 
 /// Returns `true` when an ordering comparison (`<`, `<=`, `>`, `>=`, `<=>`) of `lt` and `rt`

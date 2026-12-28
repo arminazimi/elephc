@@ -78,16 +78,19 @@ pub(in crate::interpreter) fn eval_array_merge_append_operand(
     for position in 0..len {
         let source_key = values.array_iter_key(source, position)?;
         let source_value = values.array_get(source, source_key)?;
-        let target_key = if values.type_tag(source_key)? == EVAL_TAG_STRING {
-            source_key
+        // `array_set` borrows its operands, so every temporary is released after it.
+        if values.type_tag(source_key)? == EVAL_TAG_STRING {
+            result = values.array_set(result, source_key, source_value)?;
         } else {
             let target_key = values.int(*next_numeric_key)?;
             *next_numeric_key = (*next_numeric_key)
                 .checked_add(1)
                 .ok_or(EvalStatus::RuntimeFatal)?;
-            target_key
-        };
-        result = values.array_set(result, target_key, source_value)?;
+            result = values.array_set(result, target_key, source_value)?;
+            values.release(target_key)?;
+        }
+        values.release(source_value)?;
+        values.release(source_key)?;
     }
     Ok(result)
 }

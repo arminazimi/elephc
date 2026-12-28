@@ -14,7 +14,8 @@
 
 use std::collections::HashMap;
 
-use crate::codegen_support::platform::{Platform, Target};
+use crate::codegen_support::platform::{Arch, Platform, Target};
+use crate::codegen_support::sentinels::{x86_64_heap_kind_word, REFERENCE_CELL_HEAP_KIND};
 use crate::types::PhpType;
 
 /// Alignment every common symbol is emitted with: 8 bytes, i.e. `2^3`.
@@ -100,6 +101,8 @@ pub struct DataSection {
     word_entries: Vec<(String, Vec<DataWord>)>,
     comm_entries: Vec<(String, usize)>,
     private_identities: Vec<String>,
+    /// Global symbols that double as reference cells and therefore carry a cell header.
+    reference_cell_globals: Vec<String>,
     counter: usize,
     dedup: HashMap<Vec<u8>, String>,
     float_dedup: HashMap<u64, String>,
@@ -123,6 +126,7 @@ impl DataSection {
             word_entries: Vec::new(),
             comm_entries: Vec::new(),
             private_identities: Vec::new(),
+            reference_cell_globals: Vec::new(),
             counter: 0,
             dedup: HashMap::new(),
             float_dedup: HashMap::new(),
@@ -242,6 +246,16 @@ impl DataSection {
         label
     }
 
+    /// Defines the 16-byte boxed global `label` behind a managed-cell header, replacing any
+    /// common declaration, so arrays can bind their entries to the symbol itself.
+    pub fn add_reference_cell_global(&mut self, label: String) {
+        if !self.reference_cell_globals.contains(&label) {
+            self.comm_entries.retain(|(existing, _)| existing != &label);
+            self.comm_dedup.insert(label.clone(), label.clone());
+            self.reference_cell_globals.push(label);
+        }
+    }
+
     /// Returns true when common storage has been declared for `label`.
     pub fn has_comm(&self, label: &str) -> bool {
         self.comm_dedup.contains_key(label)
@@ -294,6 +308,7 @@ impl DataSection {
             && self.word_entries.is_empty()
             && self.comm_entries.is_empty()
             && self.private_identities.is_empty()
+            && self.reference_cell_globals.is_empty()
         {
             return String::new();
         }
@@ -301,6 +316,18 @@ impl DataSection {
         let mut out = String::from(".data\n");
         for label in &self.private_identities {
             out.push_str(&format!(".p2align 3\n{}:\n    .quad 0\n", label));
+        }
+        // A zero owner count marks a cell that nothing retains or frees; the kind word says
+        // the payload is a boxed Mixed value.
+        let kind = REFERENCE_CELL_HEAP_KIND as u64 | (7 << 8);
+        let kind = match target.arch {
+            Arch::AArch64 => kind,
+            Arch::X86_64 => x86_64_heap_kind_word(kind as u32),
+        };
+        for label in &self.reference_cell_globals {
+            out.push_str(&format!(
+                ".p2align 3\n    .quad 0\n    .quad {kind}\n.globl {label}\n{label}:\n    .quad 0\n    .quad 0\n"
+            ));
         }
         let comm_align = comm_alignment_operand(target);
         for (label, size) in &self.comm_entries {

@@ -35,6 +35,14 @@ struct StaticLocalSlot {
     init_symbol: String,
 }
 
+/// Returns the value symbol of the static local an instruction names by its slot.
+pub(super) fn static_local_value_symbol(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<String> {
+    Ok(resolve_static_local_slot(ctx, inst)?.symbol)
+}
+
 /// Lowers a static-local read into the current result register(s).
 pub(super) fn lower_load_static_local(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     let slot = resolve_static_local_slot(ctx, inst)?;

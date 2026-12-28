@@ -181,8 +181,14 @@ pub(super) fn lower_static_var(ctx: &mut LoweringContext<'_, '_>, name: &str, in
         &initialized_type,
         PhpType::Array(element) if matches!(**element, PhpType::Never)
     );
-    let value = if empty_array { ctx.box_value_as_mixed(value, PhpType::Mixed, Some(span)) } else { value };
-    let storage_type = if initialized_type == PhpType::Void || empty_array {
+    // A static bound by reference shares its symbol, which only a boxed value can do.
+    let referenced = ctx.reference_taken_names.contains(name);
+    let value = if empty_array || referenced {
+        ctx.box_value_as_mixed(value, PhpType::Mixed, Some(span))
+    } else {
+        value
+    };
+    let storage_type = if initialized_type == PhpType::Void || empty_array || referenced {
         PhpType::Mixed
     } else {
         initialized_type

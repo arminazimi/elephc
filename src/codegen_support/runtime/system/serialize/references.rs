@@ -20,6 +20,7 @@ use crate::codegen_support::sentinels::{
 };
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
+use crate::codegen_support::runtime::reference_cells::emit_branch_if_symbol_cell;
 
 /// Emits `__rt_serialize_ref`: writes `R:<index>;` when the reference was already serialized.
 ///
@@ -62,9 +63,11 @@ fn emit_serialize_ref_aarch64(emitter: &mut Emitter) {
     emitter.instruction("mov x13, #1");                                         // the object path records it
     emitter.label("__rt_serialize_ref_identity");
     emitter.instruction("stp x12, x13, [sp, #24]");                             // keep the identity and the object flag
-    // -- PHP treats a cell with a single owner as a plain value; only an array can lead back --
+    // -- PHP treats a cell with a single owner as a plain value; only an array can lead back.
+    //    A global or static symbol has no owner count and is always a reference --
     emitter.instruction("str xzr, [sp, #40]");                                  // a shared reference until proven otherwise
     emitter.instruction("ldr x9, [sp, #16]");                                   // reference cell
+    emit_branch_if_symbol_cell(emitter, "x9", ["x11", "x14"], "__rt_serialize_ref_lookup");
     emitter.instruction("ldr w9, [x9, #-12]");                                  // owners of the cell
     emitter.instruction("cmp w9, #2");                                          // does anything else share it?
     emitter.instruction("b.hs __rt_serialize_ref_lookup");                      // yes: a PHP reference
@@ -139,8 +142,10 @@ fn emit_serialize_ref_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_serialize_ref_identity");
     emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                       // keep the identity
     emitter.instruction("mov QWORD PTR [rbp - 24], r8");                        // keep the object flag
-    // -- PHP treats a cell with a single owner as a plain value; only an array can lead back --
+    // -- PHP treats a cell with a single owner as a plain value; only an array can lead back.
+    //    A global or static symbol has no owner count and is always a reference --
     emitter.instruction("mov QWORD PTR [rbp - 32], 0");                         // a shared reference until proven otherwise
+    emit_branch_if_symbol_cell(emitter, "rax", ["r9", "r11"], "__rt_serialize_ref_lookup");
     emitter.instruction("cmp DWORD PTR [rax - 12], 2");                         // does anything else share the cell?
     emitter.instruction("jae __rt_serialize_ref_lookup");                       // yes: a PHP reference
     emitter.instruction("sub r10, 4");                                          // indexed arrays and hashes are tags 4 and 5

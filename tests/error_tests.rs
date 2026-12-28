@@ -402,6 +402,10 @@ mod ini_config;
 mod memory_metrics;
 #[path = "error_tests/time_limit.rs"]
 mod time_limit;
+#[path = "error_tests/process_info.rs"]
+mod process_info;
+#[path = "error_tests/time_sleep.rs"]
+mod time_sleep;
 #[path = "error_tests/assert.rs"]
 mod assert;
 #[path = "error_tests/callables.rs"]
@@ -435,12 +439,12 @@ mod tokenizer;
 
 // --- Iterator-related errors ---
 
-/// Verifies the error diagnostic for foreach over object not implementing iterator.
+/// Verifies the error diagnostic for by-reference foreach over object not implementing iterator.
 #[test]
 fn test_error_foreach_over_object_not_implementing_iterator() {
     expect_error(
-        "<?php class Plain { public int $x = 1; } foreach (new Plain() as $v) { echo $v; }",
-        "foreach over object requires Plain to implement Iterator",
+        "<?php class Plain { public int $x = 1; } foreach (new Plain() as &$v) { echo $v; }",
+        "foreach by reference over object requires Plain to implement Iterator",
     );
 }
 

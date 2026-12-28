@@ -16,6 +16,8 @@ sidebar:
 | `hrtime()` | `hrtime($as_number = false): array\|int` | High-resolution monotonic time (`CLOCK_MONOTONIC`). Returns `[seconds, nanoseconds]`, or the total nanoseconds as an int when `$as_number` is true — for benchmarking elapsed time. |
 | `sleep()` | `sleep($seconds): int` | Sleep for seconds; a negative value throws `ValueError` (`must be greater than or equal to 0`), as in PHP |
 | `usleep()` | `usleep($microseconds): void` | Sleep for microseconds; a negative value throws the same `ValueError` |
+| `time_nanosleep()` | `time_nanosleep(int $seconds, int $nanoseconds): array\|bool` | Sleep for seconds and nanoseconds and answer `true`; a signal handler that interrupts the sleep makes it answer the time left as `["seconds" => ..., "nanoseconds" => ...]`. A negative value throws `ValueError` (`must be greater than or equal to 0`), and a nanosecond count past 999999999 throws php-src's `Nanoseconds was not in the range 0 to 999 999 999 or seconds was negative` |
+| `time_sleep_until()` | `time_sleep_until(float $timestamp): bool` | Sleep until a Unix timestamp with a fraction of a second and answer `true`, sleeping on after a signal handler interrupts it; a time already past warns (`must be greater than or equal to the current time`) and answers `false`, and NaN, an infinity, a negative value or one past `18446744073` throws `ValueError`. Both bind their arguments by PHP's `int` and `float` rules, `TypeError`, deprecations and `declare(strict_types=1)` included |
 | `getenv()` | `getenv($name = null, $local_only = false): string\|array\|false` | Get one environment variable, or — with no argument — the whole environment as a string-keyed array. Answers `false` for a name that is not set, and `""` for one set to the empty string. `$local_only` is accepted and has no effect: there is no environment here separate from the process's |
 | `getopt()` | `getopt(string $short_options, array $long_options = [], &$rest_index = null): array\|false` | Parse the program's command-line options the way php-src does: `a` is a flag, `a:` takes a value, `a::` an optional one that must be attached. Answers the options found and sets `$rest_index` to the index of the first argument left unparsed; see [`getopt()`](#getopt) |
 | `putenv()` | `putenv($assignment): bool` | Set an environment variable (`KEY=VALUE`), or remove it when the argument has no `=`. Answers the platform's own status, so `false` when libc refuses the change |
@@ -24,6 +26,13 @@ sidebar:
 | `constant()` | `constant($name): mixed` | Value of a global constant named by a string literal. AOT has no runtime constant table, so a dynamic name, a `Foo::BAR` class constant, and an unknown name are compile errors |
 | `php_uname()` | `php_uname($mode = "a"): string` | Get system information from the target runtime |
 | `getmypid()` | `getmypid(): int` | The current process ID, read from `getpid()` on every call, so a `pcntl_fork()` child reports its own id |
+| `getmyuid()` | `getmyuid(): int\|false` | The owner of the script. php-src describes the script file it runs; a compiled program's script is its executable, the file `PHP_BINARY` names, which is stat'ed once, on the first call to any of these five functions. When that fails, the process's real user id, as in php-src |
+| `getmygid()` | `getmygid(): int\|false` | The group of the script (the executable), with the process's real group id when it cannot be stat'ed |
+| `getmyinode()` | `getmyinode(): int\|false` | The inode of the script (the executable), or `false` when it cannot be stat'ed |
+| `getlastmod()` | `getlastmod(): int\|false` | The modification time of the script (the executable) as a Unix timestamp, or `false` when it cannot be stat'ed or the time is before 1970, as in php-src |
+| `get_current_user()` | `get_current_user(): string` | The name of the script's owner from the user database (`getpwuid_r()`), or `""` when the executable cannot be stat'ed or its owner has no entry. |
+| `getrusage()` | `getrusage(int $mode = 0): array\|false` | The resource usage of the process, or of its waited-for children when `$mode` is `1`, as php-src's seventeen `ru_*` integer entries in its order. `$mode` binds by PHP's `int` rules, `TypeError`, deprecations and `declare(strict_types=1)` included |
+| `sys_getloadavg()` | `sys_getloadavg(): array\|false` | The system load averages over 1, 5 and 15 minutes as a list of three floats, or `false` when `getloadavg()` fails |
 | `phpcredits()` | `phpcredits(int $flags = CREDITS_ALL): bool` | Print PHP 8.5's credits as the PHP CLI does, and return `true`. The `CREDITS_*` flags select the sections (bit 128 selects the websites team, which has no constant), and `CREDITS_FULLPAGE` adds nothing in text form. The text form is printed under `--web` too, as `phpinfo()` prints its table. Not available inside `eval()` |
 | `phpversion()` | `phpversion(?string $extension = null): string\|false` | Get the targeted PHP language version, or one extension's version (`false` if it is not loaded) |
 | `zend_version()` | `zend_version(): string` | Get the Zend Engine version for the compile target |
@@ -76,6 +85,17 @@ flags to print only some sections:
 <?php
 // "PHP Credits", then the PHP Group and the Quality Assurance team.
 phpcredits(CREDITS_GROUP | CREDITS_QA);
+```
+
+`time_nanosleep()` sleeps once and answers the time left when a signal handler cuts the
+sleep short; `time_sleep_until()` sleeps on to its target:
+
+```php
+<?php
+// A quarter of a second, then true: no signal arrived.
+var_dump(time_nanosleep(0, 250000000));
+// Wakes half a second from now; a time already past warns and answers false.
+var_dump(time_sleep_until(microtime(true) + 0.5));
 ```
 
 ## The environment and the CLI superglobals

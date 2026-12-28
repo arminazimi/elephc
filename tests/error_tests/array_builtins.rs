@@ -839,8 +839,8 @@ fn test_array_map_accepts_object_elements() {
 #[test]
 fn test_error_array_callback_rejects_known_element_mismatch() {
     expect_error(
-        "<?php array_map(static fn(string $value): string => $value, [1, 2]);",
-        "array_map() callback parameter $value expects string, got int",
+        "<?php array_map(static fn(string $value): string => $value, [[1], [2]]);",
+        "array_map() callback parameter $value expects string, got array",
     );
 }
 

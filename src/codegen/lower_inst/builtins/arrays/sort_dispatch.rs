@@ -276,7 +276,8 @@ pub(super) fn lower_indexed_array_sort(
     store_if_result(ctx, inst)
 }
 
-/// Calls the mutating shuffle helper for indexed arrays whose payload slots are pointer-sized.
+/// Calls the mutating shuffle helper for indexed arrays whose payload slots are pointer-sized,
+/// or `__rt_shuffle_str` for an indexed string array's 16-byte slots (issue #675).
 pub(super) fn lower_indexed_array_shuffle(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     super::super::ensure_arg_count(inst, "shuffle", 1)?;
     let array = expect_operand(inst, 0)?;
@@ -286,7 +287,7 @@ pub(super) fn lower_indexed_array_shuffle(ctx: &mut FunctionContext<'_>, inst: &
     ) {
         return lower_hash_shuffle(ctx, inst, array);
     }
-    eight_byte_indexed_array_element_type(ctx.value_php_type(array)?, "shuffle")?;
+    let elem_ty = str_or_eight_byte_indexed_array_element_type(ctx.value_php_type(array)?, "shuffle")?;
     let receiver = ReceiverPlace::resolve(ctx, array)?;
     receiver.require_writable("shuffle")?;
     receiver.prepare_consuming_storeback(ctx, array)?;
@@ -301,7 +302,8 @@ pub(super) fn lower_indexed_array_shuffle(ctx: &mut FunctionContext<'_>, inst: &
         }
     }
     crate::codegen::random::publish_elephc_random_function_pointers(ctx.emitter);
-    abi::emit_call_label(ctx.emitter, "__rt_shuffle");
+    let helper = if elem_ty == PhpType::Str { "__rt_shuffle_str" } else { "__rt_shuffle" };
+    abi::emit_call_label(ctx.emitter, helper);
     abi::emit_load_int_immediate(
         ctx.emitter,
         abi::int_result_reg(ctx.emitter),
@@ -345,6 +347,9 @@ pub(super) fn lower_user_sort_static_callback(
         "__rt_hash_uksort_boxed"
     } else if name == "uksort" {
         "__rt_hash_uksort"
+    } else if elem_ty == PhpType::Mixed {
+        // Mixed values sit inline or boxed in their entries: the runtime boxes each one.
+        "__rt_hash_uasort_boxed"
     } else {
         "__rt_hash_uasort"
     };
@@ -474,7 +479,8 @@ fn hash_preserving_user_sort(
 /// Returns the type the user comparator receives for a hash-preserving sort.
 ///
 /// `uksort` compares integer keys raw, or `mixed` keys (integers and strings side by side) as
-/// boxed cells through `__rt_hash_uksort_boxed`. `uasort` compares 8-byte value payloads.
+/// boxed cells through `__rt_hash_uksort_boxed`. `uasort` compares 8-byte value payloads, or
+/// boxed cells through `__rt_hash_uasort_boxed` for `mixed` values.
 /// Statically string keys and string values stay unsupported: the comparator ABI for those is
 /// two registers per operand.
 fn hash_user_sort_compared_type(

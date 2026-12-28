@@ -284,6 +284,7 @@ fn check_assign_value_type(
     {
         ty = checker.normalize_union_type(vec![ty, PhpType::Void]);
     }
+    let may_store_null = checker.stored_value_may_be_null(value, &ty, env);
     update_reflection_class_assignment_metadata(checker, name, reflection_class_target);
     let previous_view = env.get(name).cloned();
     let previous_storage = checker.guarded_union_types.get(name).cloned();
@@ -399,6 +400,10 @@ fn check_assign_value_type(
         // has already consulted the guard view, which is why this runs after it and not before.
         checker.record_store_over_flow_narrowing(name);
         checker.record_finally_assignment_type(value, &ty);
+        // A declared scalar local converts or rejects `null` at the store, as `ty` now says.
+        if may_store_null && crate::types::checker::type_may_be_null(&ty) {
+            checker.record_null_store(name);
+        }
     }
     merged.map(|()| ty)
 }
@@ -464,6 +469,8 @@ pub(super) fn check_ref_assign(
             let object_ty = checker.infer_type_with_assignment_effects(object, env)?;
             let target_ty = checker.infer_type(source, env)?;
             checker.record_operation_exception_flow(source, env);
+            let object_ty =
+                crate::types::checker::builtins::erased_object_view(checker, object_ty);
             if let Some(class) =
                 crate::types::checker::single_object_class_name(&object_ty)
             {
@@ -493,6 +500,17 @@ pub(super) fn check_ref_assign(
             } else if matches!(object_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_)) {
                 promote_unknown_receiver_reference_property(checker, property);
             }
+            // An element reference written into a property may change its array's layout, so
+            // the parser's container alias needs the boxed form as well.
+            let target_ty = if checker.array_referenced_names.contains(target)
+                || target.starts_with("__elephc_ref_container_")
+            {
+                checker.promote_array_referenced_property(source, env)?;
+                target_has_boxed_ref_provenance = true;
+                PhpType::Mixed
+            } else {
+                target_ty
+            };
             env.insert(target.to_string(), target_ty);
             checker.active_ref_params.insert(target.to_string());
             checker
@@ -1807,8 +1825,20 @@ pub(super) fn check_list_unpack(
     span: Span,
     env: &mut TypeEnv,
 ) -> Result<(), CompileError> {
-    let arr_ty = match checker.infer_type_with_assignment_effects(value, env) {
-        Ok(arr_ty) => arr_ty,
+    // The items of a literal source are judged one by one: `[$a, $b] = [$b, $a + $b]` stores no
+    // null although the literal's joined element type is `mixed`.
+    let inferred = match &value.kind {
+        ExprKind::ArrayLiteral(items)
+            if !items.iter().any(|item| matches!(item.kind, ExprKind::Spread(_))) =>
+        {
+            checker
+                .infer_array_literal_item_nullability(value, items, env)
+                .map(|(ty, nullable)| (ty, Some(nullable)))
+        }
+        _ => checker.infer_type_with_assignment_effects(value, env).map(|ty| (ty, None)),
+    };
+    let (arr_ty, nullable_items) = match inferred {
+        Ok(inferred) => inferred,
         Err(error) => {
             for var in vars {
                 poison_unbound_local(env, var);
@@ -1832,6 +1862,16 @@ pub(super) fn check_list_unpack(
             ));
         }
     };
+    for (index, var) in vars.iter().enumerate() {
+        // A target past the literal's last item is assigned null.
+        let may_be_null = match &nullable_items {
+            Some(nullable) => nullable.get(index).copied().unwrap_or(true),
+            None => crate::types::checker::type_may_be_null(&unpack_ty),
+        };
+        if may_be_null {
+            checker.record_null_store(var);
+        }
+    }
     for var in vars {
         checker.record_loop_binding_end(var);
         checker.invalidate_local_flow_narrowing(var, env);

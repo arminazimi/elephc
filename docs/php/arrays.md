@@ -396,14 +396,17 @@ array(1) {
 After `unset($first)` the cell has a single owner and the marker disappears,
 matching PHP.
 
-Current limits: a reference element must name a variable. Referencing another
-container place (`[&$items[0]]`, `[&$object->prop]`), `$GLOBALS`, and a bare reference after a
-spread (`[...$items, &$value]`) are rejected with a compile-time diagnostic.
+A reference element can name a variable, or a property of a variable or of `$this`
+(`[&$object->prop]`, `$items[0] = &$object->prop`). A property array element accepts a reference
+too (`$object->items["key"] = &$value`).
+
+Current limits: referencing an array element (`[&$items[0]]`), `$GLOBALS`, and a bare reference
+after a spread (`[...$items, &$value]`) are rejected with a compile-time diagnostic.
 Writing a reference into a declared object property (`$object->value = &$value`) is
 supported: it replaces the property's old reference binding with the source local's cell.
 A static property target (`Class::$property = &$value`) is supported only while the property
 has no prior reference alias; rebinding an already-aliased static slot is rejected. The
-`$GLOBALS` element target, property array elements, nested elements and temporary array bases
+`$GLOBALS` element target, nested elements and temporary array bases
 are rejected; alias the source direction with `$value =& $object->property` or
 `$value =& Class::$property` instead.
 Appending a reference (`$array[] = &$value`, including nested appends) is also
@@ -445,7 +448,7 @@ echo $matrix[0][1];    // 2
 
 ## Spread in array literals
 
-The `...` spread operator flattens an array's elements into a new array literal, matching PHP semantics.
+The `...` spread operator flattens an array's elements into a new array literal, matching PHP semantics. Generators and other `Traversable` objects can be spread the same way.
 
 ```php
 <?php

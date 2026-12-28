@@ -239,3 +239,33 @@ echo run();
     assert_eq!(out.stdout, "1'y'truefalse", "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// Verifies `array_merge()` of lists whose element layouts differ (strings and ints, floats and
+/// strings, objects of two classes, `mixed` and ints) builds one list and leaves both inputs alone.
+#[test]
+fn test_array_merge_lists_of_different_element_types() {
+    let out = compile_and_run(
+        r#"<?php
+function m(): mixed { return "m"; }
+class A { public function n() { return "A"; } }
+class B { public function n() { return "B"; } }
+$s = ["a"];
+$i = [1];
+echo json_encode(array_merge($s, $i)), json_encode($s), json_encode($i), "\n";
+echo json_encode(array_merge([1.5], ["s"])), json_encode(array_merge([m()], [1])), "\n";
+echo json_encode(array_merge([1], [m()])), json_encode(array_merge([true], [1])), "\n";
+foreach (array_merge([new A], [new B]) as $o) { echo $o->n(); }
+echo "\n";
+$acc = [];
+for ($k = 0; $k < 3; $k++) {
+    $acc = array_merge($acc, [$k]);
+    $acc = array_merge($acc, ["s$k"]);
+}
+echo json_encode($acc), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        "[\"a\",1][\"a\"][1]\n[1.5,\"s\"][\"m\",1]\n[1,\"m\"][true,1]\nAB\n[0,\"s0\",1,\"s1\",2,\"s2\"]\n"
+    );
+}

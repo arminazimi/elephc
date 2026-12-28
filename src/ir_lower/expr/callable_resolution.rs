@@ -253,7 +253,7 @@ pub(super) fn lower_static_callable_call(
     }
     match target {
         StaticCallableBinding::UserFunction(function_name) => {
-            let sig = ctx.functions.get(&function_name).cloned();
+            let sig = ctx.user_function_call_signature(&function_name);
             // Only the Intl synthetic surface needs this early type guard: its prelude wrappers
             // cross the bridge without a PHP entry guard. Ordinary user functions already carry
             // their own entry guard, which emits PHP's standard "Argument #N ($x) must be of
@@ -949,6 +949,37 @@ pub(super) fn prepublish_static_callable_call_result(
     prepublish_call_result(ctx, &result_type, span)
 }
 
+/// Returns whether the bound body reads a non-public property. A public one is reachable from
+/// any scope, so the direct call keeps the literal's own compiled function.
+fn bound_property_needs_a_scope(
+    ctx: &LoweringContext<'_, '_>,
+    closure_lit: &Expr,
+    new_this: &Expr,
+) -> bool {
+    let ExprKind::Closure { body, .. } = &closure_lit.kind else {
+        return false;
+    };
+    let Some(StmtKind::Return(Some(ret))) = body.first().map(|stmt| &stmt.kind) else {
+        return false;
+    };
+    let ExprKind::PropertyAccess { property, .. } = &ret.kind else {
+        return false;
+    };
+    instance_callable_object_class(ctx, new_this)
+        .and_then(|class| ctx.classes.get(class.trim_start_matches('\\')))
+        .and_then(|info| info.property_visibilities.get(property))
+        .is_some_and(|visibility| *visibility != Visibility::Public)
+}
+
+/// Returns the user class a `Closure::bind` scope argument names: a class name, `Class::class`,
+/// or the declared class of an object.
+fn bound_call_scope_class(ctx: &LoweringContext<'_, '_>, scope: &Expr) -> Option<String> {
+    let requested = static_callable_class_name(ctx, scope)
+        .or_else(|| instance_callable_object_class(ctx, scope))?;
+    let scope = lookup_class_name(ctx, requested.trim_start_matches('\\'))?;
+    (!ctx.classes.get(&scope)?.is_internal).then_some(scope)
+}
+
 /// Builds the static-callable binding for `Closure::bind(fn &() => $this->prop, $newThis, scope)`.
 ///
 /// Lowers the closure literal ONCE, with the bound receiver's property type supplied as the
@@ -1043,6 +1074,14 @@ pub(super) fn build_bound_closure_binding(
         .iter()
         .map(|capture| capture.value)
         .collect();
+    // The direct call runs the body without going through `ClosureBind`, so the scope the bind
+    // names has to be compiled into the entry it calls.
+    let name = bind_args
+        .get(2)
+        .filter(|_| bound_property_needs_a_scope(ctx, closure_lit, &new_this))
+        .and_then(|scope| bound_call_scope_class(ctx, scope))
+        .and_then(|scope| super::closure_binding::clone_closure_into_scope(ctx, &name, scope))
+        .unwrap_or(name);
     let data = ctx.intern_string(&name);
     let bound_descriptor = ctx.emit_value(
         Op::ClosureNew,
@@ -1237,8 +1276,8 @@ pub(super) fn call_signature(
     if prefer_extension_builtin {
         return builtin_call_signature(name);
     }
-    if let Some(sig) = ctx.functions.get(name) {
-        return Some(sig.clone());
+    if let Some(sig) = ctx.user_function_call_signature(name) {
+        return Some(sig);
     }
     if let Some(sig) = ctx.extern_functions.get(name) {
         return Some(function_sig_from_extern_for_descriptor(sig));

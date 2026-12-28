@@ -35,7 +35,16 @@ pub(in crate::interpreter) fn eval_builtin_array_walk_call(
 ) -> Result<RuntimeCellHandle, EvalStatus> {
     let (array, array_target, callback) =
         eval_array_walk_direct_args(args, context, scope, values)?;
-    eval_array_walk_ref_result_from_scope(array, array_target, callback, Some(scope), context, values)
+    let result = eval_array_walk_ref_result_from_scope(
+        array,
+        array_target,
+        callback,
+        Some(scope),
+        context,
+        values,
+    );
+    release_expr_result(callback, context, values)?;
+    result
 }
 
 /// Evaluates and binds direct `array_walk()` arguments in PHP source order.
@@ -137,7 +146,13 @@ fn eval_array_walk_ref_result_from_scope(
                     ref_target: None,
                 },
             ];
-            let _ = eval_evaluated_callable_with_call_array_args(&callback, args, context, values)?;
+            let returned =
+                eval_evaluated_callable_with_call_array_args(&callback, args, context, values);
+            // The callee binds its own copies, so the element, the key and the ignored
+            // return value are released here, including when the callback throws.
+            eval_release_value(context, values, value)?;
+            values.release(key)?;
+            eval_release_value(context, values, returned?)?;
         }
         values.bool_value(true)
     })
@@ -167,7 +182,11 @@ fn eval_array_walk_result_from_scope(
         for position in 0..len {
             let key = values.array_iter_key(array, position)?;
             let value = values.array_get(array, key)?;
-            let _ = eval_evaluated_callable_with_values(&callback, vec![value, key], context, values)?;
+            let returned =
+                eval_evaluated_callable_with_values(&callback, vec![value, key], context, values);
+            eval_release_value(context, values, value)?;
+            values.release(key)?;
+            eval_release_value(context, values, returned?)?;
         }
         values.bool_value(true)
     })

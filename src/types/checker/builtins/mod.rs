@@ -17,10 +17,11 @@ pub(super) use callables::callback_args_have_opaque_placeholder;
 pub(crate) mod catalog;
 pub(crate) mod io;
 mod language_constructs;
+pub(crate) use language_constructs::erased_object_view;
 pub(crate) mod spl;
 
 pub(crate) use arg_type_checks::{
-    is_non_numeric_string_literal, reject_hooked_arg_type, reject_hooked_array_args_at_string_params,
+    is_non_numeric_string_literal, reject_hooked_arg_type, reject_numeric_param_literals, reject_hooked_array_args_at_string_params,
 };
 
 use crate::errors::CompileError;

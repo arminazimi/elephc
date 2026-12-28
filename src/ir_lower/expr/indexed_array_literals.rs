@@ -37,11 +37,9 @@ pub(super) fn lower_array_literal(ctx: &mut LoweringContext<'_, '_>, items: &[Ex
         match &item.kind {
             ExprKind::Spread(inner) => {
                 let source = lower_spread_source(ctx, inner, pointer_elem.as_ref());
-                let source = if source.ir_type == IrType::Heap(IrHeapKind::Mixed) {
-                    lower_boxed_array_spread_source(ctx, source, item.span)
-                } else {
-                    source
-                };
+                let source = super::traversable_spread::lower_non_array_spread_source(
+                    ctx, source, item.span,
+                );
                 if matches!(
                     ctx.builder.value_php_type(source.value).codegen_repr(),
                     PhpType::AssocArray { .. } | PhpType::Mixed
@@ -420,11 +418,9 @@ pub(super) fn lower_mixed_array_literal(
                 let source = lower_spread_source(ctx, source, pointer_elem.as_ref());
                 // A boxed source (a declared `array` parameter, a `mixed` value) has to be
                 // unboxed and validated before the hash spread reads its layout.
-                let source = if source.ir_type == IrType::Heap(IrHeapKind::Mixed) {
-                    lower_boxed_array_spread_source(ctx, source, span)
-                } else {
-                    source
-                };
+                let source = super::traversable_spread::lower_non_array_spread_source(
+                    ctx, source, span,
+                );
                 lower_hash_spread_into_hash_from_value(ctx, hash, source, span);
             }
             ArrayEntry::Keyed(key, value) => {
@@ -1106,7 +1102,12 @@ fn array_literal_element_type_for_ir_unboxed(
             if let Some(resolved) = builtin_call_result_type_for_ir(ctx, item.span) {
                 return resolved;
             }
-            ir_array_storage_type(infer_expr_type_syntactic(item))
+            // Any other name is declared only at run time, by eval(): the syntactic `Int` would
+            // cast whatever it returns.
+            match infer_expr_type_syntactic(item) {
+                PhpType::Int => PhpType::Mixed,
+                other => ir_array_storage_type(other),
+            }
         }
         // Calls must use declared EIR return metadata rather than the syntactic `Int` fallback,
         // or an object result is cast into an incorrectly stamped scalar array.
@@ -1118,10 +1119,10 @@ fn array_literal_element_type_for_ir_unboxed(
         ExprKind::StaticMethodCall { receiver, method, .. } => {
             static_method_call_expr_type_for_ir(ctx, receiver, method)
                 .map(materializable_array_element_type)
-                .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(item)))
+                .unwrap_or(PhpType::Mixed)
         }
         ExprKind::ArrayAccess { array, .. } => array_access_expr_value_type_for_ir(ctx, array)
-            .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(item))),
+            .unwrap_or(PhpType::Mixed),
         // A property that only ever holds null is `Void`: stamp it `mixed` like a literal `null`.
         ExprKind::PropertyAccess { object, property } => property_access_expr_type_for_ir(
             ctx,
@@ -1129,8 +1130,15 @@ fn array_literal_element_type_for_ir_unboxed(
             property,
         )
         .map(materializable_array_element_type)
-        .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(item))),
-        // A static buffer or pointer slot holds a raw word the syntactic `int` would cast.
+        // A receiver with no known class reads a boxed value; the syntactic `int` would cast it.
+        .unwrap_or(PhpType::Mixed),
+        ExprKind::NullsafePropertyAccess { .. }
+        | ExprKind::DynamicPropertyAccess { .. }
+        | ExprKind::NullsafeDynamicPropertyAccess { .. } => PhpType::Mixed,
+        // A static buffer or pointer slot holds a raw word the syntactic `int` would cast;
+        // any other static read is typed from its declaration like the load that lowers it,
+        // or the syntactic `int` stamps an array element with the property's element count
+        // and casts the stored value to match (#1501).
         ExprKind::StaticPropertyAccess { receiver, property } => {
             static_property_word_type(ctx, receiver, property, item)
                 .map(ir_array_storage_type)
@@ -1140,15 +1148,19 @@ fn array_literal_element_type_for_ir_unboxed(
                         // A null-only static slot reads back as null: box it as `mixed`.
                         PhpType::Mixed
                     } else {
-                        ir_array_storage_type(infer_expr_type_syntactic(item))
+                        ir_array_storage_type(loaded)
                     }
                 })
         }
         // A call through a runtime callable (`$f()`, `($arr[0])()`) has no syntactic return
         // type: `infer_expr_type_syntactic` answers `Int` for it, which would stamp the
         // literal with an integer element and cast away (or release) the returned string or
-        // array. Keep the boxed runtime result.
-        ExprKind::ClosureCall { .. } | ExprKind::ExprCall { .. } => PhpType::Mixed,
+        // array. Keep the boxed runtime result. The same applies to a dynamic member read, a
+        // dynamic `new` and a pipe, whose result the syntax cannot name either (#1501).
+        ExprKind::ClosureCall { .. }
+        | ExprKind::ExprCall { .. }
+        | ExprKind::NewDynamic { .. }
+        | ExprKind::Pipe { .. } => PhpType::Mixed,
         _ => ir_array_storage_type(infer_expr_type_syntactic(item)),
     }
 }
@@ -1222,6 +1234,10 @@ pub(super) fn spread_source_storage_type_for_ir(
         }
     }
     let source_ty = array_literal_element_type_for_ir(ctx, source);
+    // A Traversable is collected into a hash before it is merged, since its keys may be strings.
+    if matches!(source_ty.codegen_repr(), PhpType::Object(_) | PhpType::Iterable) {
+        return PhpType::AssocArray { key: Box::new(PhpType::Mixed), value: Box::new(PhpType::Mixed) };
+    }
     if matches!(source.kind, ExprKind::ArrayAccess { .. }) {
         // A typed container read can miss, but that logical null does not change its native
         // storage into a hash. Unpacking still checks the actual value and rejects the miss.

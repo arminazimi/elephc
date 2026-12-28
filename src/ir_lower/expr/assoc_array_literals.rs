@@ -122,7 +122,22 @@ pub(super) fn bind_reference_literal_entry(
     source: &Expr,
     span: Span,
 ) {
+    // A property element binds a hidden local to the property, then shares that local's cell.
+    if let ExprKind::PropertyAccess { .. } = &source.kind {
+        let temp = ctx.next_synthetic_place_local_name();
+        super::lower_ref_assign_property(ctx, &temp, source, span);
+        let alias = Expr::new(ExprKind::Variable(temp.clone()), source.span);
+        bind_reference_literal_entry(ctx, hash, key, &alias, span);
+        ctx.release_ref_cell_owner(&temp, Some(span));
+        return;
+    }
     if let ExprKind::Variable(name) = &source.kind {
+        // A boxed global or static symbol has the shape of a `mixed` reference cell: the entry binds its
+        // address, and the runtime never counts or frees a cell outside the heap.
+        if let Some(cell) = ctx.symbol_reference_cell(name, Some(span)) {
+            emit_bind_entry(ctx, hash, key, cell, span);
+            return;
+        }
         if ctx.is_ref_bound_local(name) {
             // A typed reference can be backed by a borrowed raw frame word (a caller passing a
             // plain local to `int &$x`), which has no managed cell to share with the array.
@@ -156,15 +171,7 @@ pub(super) fn bind_reference_literal_entry(
                     Op::LoadLocalRefCellPtr.default_effects(),
                     Some(span),
                 );
-                ctx.emit_void(
-                    Op::RuntimeCall,
-                    vec![hash, key, cell.value],
-                    Some(Immediate::RuntimeCall(
-                        crate::ir::RuntimeCallTarget::HashEntryBindReference,
-                    )),
-                    crate::ir_lower::effects_lookup::runtime_effects(),
-                    Some(span),
-                );
+                emit_bind_entry(ctx, hash, key, cell, span);
                 return;
             }
         }
@@ -178,6 +185,25 @@ pub(super) fn bind_reference_literal_entry(
         Some(span),
     );
     bind_reference_literal_source(ctx, source, cell, PhpType::Mixed, span);
+}
+
+/// Makes one hash entry a member of the reference set held by `cell`.
+fn emit_bind_entry(
+    ctx: &mut LoweringContext<'_, '_>,
+    hash: crate::ir::ValueId,
+    key: crate::ir::ValueId,
+    cell: LoweredValue,
+    span: Span,
+) {
+    ctx.emit_void(
+        Op::RuntimeCall,
+        vec![hash, key, cell.value],
+        Some(Immediate::RuntimeCall(
+            crate::ir::RuntimeCallTarget::HashEntryBindReference,
+        )),
+        crate::ir_lower::effects_lookup::runtime_effects(),
+        Some(span),
+    );
 }
 
 /// Binds the variable a `&$name` literal element aliases to the entry's managed reference cell.
@@ -411,7 +437,12 @@ fn assoc_array_literal_value_type_for_ir_unboxed(
             if let Some(resolved) = builtin_call_result_type_for_ir(ctx, value.span) {
                 return resolved;
             }
-            ir_array_storage_type(infer_expr_type_syntactic(value))
+            // Any other name is declared only at run time, by eval(): the syntactic `Int` would
+            // cast whatever it returns.
+            match infer_expr_type_syntactic(value) {
+                PhpType::Int => PhpType::Mixed,
+                other => ir_array_storage_type(other),
+            }
         }
         ExprKind::MethodCall { object, method, .. } => {
             method_call_expr_type_for_ir(ctx, object, method)
@@ -421,27 +452,41 @@ fn assoc_array_literal_value_type_for_ir_unboxed(
         ExprKind::StaticMethodCall { receiver, method, .. } => {
             static_method_call_expr_type_for_ir(ctx, receiver, method)
                 .map(materializable_array_element_type)
-                .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(value)))
+                .unwrap_or(PhpType::Mixed)
         }
         ExprKind::ArrayAccess { array, .. } => array_access_expr_value_type_for_ir(ctx, array)
-            .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(value))),
+            .unwrap_or(PhpType::Mixed),
         ExprKind::PropertyAccess { object, property } => property_access_expr_type_for_ir(
             ctx,
             object,
             property,
         )
-        .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(value))),
-        // A static buffer or pointer slot holds a raw word the syntactic `int` would cast.
+        // A receiver with no known class reads a boxed value; the syntactic `int` would cast it.
+        .unwrap_or(PhpType::Mixed),
+        ExprKind::NullsafePropertyAccess { .. }
+        | ExprKind::DynamicPropertyAccess { .. }
+        | ExprKind::NullsafeDynamicPropertyAccess { .. } => PhpType::Mixed,
+        // A static buffer or pointer slot holds a raw word the syntactic `int` would cast;
+        // any other static read is typed from its declaration like the load that lowers it,
+        // or the syntactic `int` stamps an array element with the property's element count
+        // and casts the stored value to match (#1501). A null-only slot reads back as null:
+        // stamp `mixed` so the store boxes it instead of refusing the `Void` value.
         ExprKind::StaticPropertyAccess { receiver, property } => {
             static_property_word_type(ctx, receiver, property, value)
                 .map(ir_array_storage_type)
-                .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(value)))
+                .unwrap_or_else(|| {
+                    materializable_array_element_type(static_property_result_type(ctx, receiver, property, value))
+                })
         }
         // A call through a runtime callable (`$f()`, `($arr[0])()`) has no syntactic return
         // type: `infer_expr_type_syntactic` answers `Int` for it, which would stamp the
         // literal with an integer element and cast away (or release) the returned string or
-        // array. Keep the boxed runtime result.
-        ExprKind::ClosureCall { .. } | ExprKind::ExprCall { .. } => PhpType::Mixed,
+        // array. Keep the boxed runtime result. The same applies to a dynamic member read, a
+        // dynamic `new` and a pipe, whose result the syntax cannot name either (#1501).
+        ExprKind::ClosureCall { .. }
+        | ExprKind::ExprCall { .. }
+        | ExprKind::NewDynamic { .. }
+        | ExprKind::Pipe { .. } => PhpType::Mixed,
         _ => ir_array_storage_type(infer_expr_type_syntactic(value)),
     }
 }

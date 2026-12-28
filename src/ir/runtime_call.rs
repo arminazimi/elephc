@@ -121,6 +121,12 @@ pub enum RuntimeCallTarget {
     /// runtime promotes it to a reference cell and then replaces that cell with the
     /// caller's cell, so repeated `[&$x]` elements share one storage.
     HashEntryBindReference,
+    /// Copies a running `eval()`'s write of a global into its symbol before compiled code reads it.
+    EvalGlobalRefresh,
+    /// Shows a compiled write of a global to the running `eval()`.
+    EvalGlobalPublish,
+    /// Makes the properties of an `(object)` cast share the references of its source array.
+    StdClassAdoptReferences,
     /// Binds one associative-array entry to a managed reference cell, inserting the entry
     /// (at the end) when the key is absent and detaching any previous binding in place.
     HashEntrySetReference,
@@ -286,6 +292,12 @@ impl RuntimeCallTarget {
                 parameters: &[IrType::Heap(IrHeapKind::Hash)],
                 result: IrType::Heap(IrHeapKind::Hash),
             }),
+            RuntimeCallTarget::EvalGlobalRefresh | RuntimeCallTarget::EvalGlobalPublish => {
+                Some(RuntimeCallSignature::Polymorphic { min_operands: 2, max_operands: Some(2) })
+            }
+            RuntimeCallTarget::StdClassAdoptReferences => {
+                Some(RuntimeCallSignature::Polymorphic { min_operands: 2, max_operands: Some(2) })
+            }
             RuntimeCallTarget::HashEntryBindReference
             | RuntimeCallTarget::HashEntrySetReference => Some(RuntimeCallSignature::Polymorphic {
                 min_operands: 3,
@@ -413,6 +425,9 @@ impl RuntimeCallTarget {
             RuntimeCallTarget::AutoVivifyArray => "array.auto_vivify",
             RuntimeCallTarget::AutoVivifyHash => "hash.auto_vivify",
             RuntimeCallTarget::HashEntryBindReference => "array.hash_entry_bind_reference",
+            RuntimeCallTarget::EvalGlobalRefresh => "eval.global_refresh",
+            RuntimeCallTarget::EvalGlobalPublish => "eval.global_publish",
+            RuntimeCallTarget::StdClassAdoptReferences => "object.adopt_references",
             RuntimeCallTarget::HashEntrySetReference => "array.hash_entry_set_reference",
             RuntimeCallTarget::StringWriteOffset => "string.write_offset",
             RuntimeCallTarget::MixedCellResolveForWrite => "array.mixed_cell_resolve_for_write",

@@ -114,6 +114,10 @@ mod array_splice;
 mod array_splice_insert;
 mod array_splice_refcounted;
 mod array_slice_str;
+mod array_merge_str;
+mod array_pad_str;
+mod array_reverse_str;
+mod shuffle_str;
 mod array_splice_str;
 mod array_strict_eq;
 mod array_sum;
@@ -187,6 +191,7 @@ mod hash_insert_owned;
 mod hash_reindex_dense;
 mod hash_map;
 mod hash_iter;
+mod hash_keep_one_value;
 mod hash_new;
 mod hash_set;
 mod hash_key_compare;
@@ -442,6 +447,10 @@ pub use array_splice_insert::{
 /// Emit array splice helper.
 pub use array_splice_refcounted::emit_array_splice_refcounted;
 pub use array_slice_str::emit_array_slice_str;
+pub use array_merge_str::emit_array_merge_str;
+pub use array_pad_str::emit_array_pad_str;
+pub use array_reverse_str::emit_array_reverse_str;
+pub use shuffle_str::emit_shuffle_str;
 pub use array_splice_str::{emit_array_splice_insert_str, emit_array_splice_str};
 /// Emit deep array strict-equality (`===`) helper.
 pub use array_strict_eq::emit_array_strict_eq;
@@ -542,6 +551,7 @@ pub use hash_ensure_unique::emit_hash_ensure_unique;
 pub use hash_insert_owned::emit_hash_insert_owned;
 /// Emit owned hash insert helper.
 pub use hash_iter::emit_hash_iter;
+pub use hash_keep_one_value::emit_hash_keep_one_value;
 /// Emit hash iterator helper.
 pub use hash_new::emit_hash_new;
 /// Emit new hash helper.

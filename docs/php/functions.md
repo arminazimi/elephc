@@ -249,6 +249,10 @@ $add = $a->reader();              // reusing Box from above (returns $this->valu
 echo $add->call($b);              // 99 — bound to $b for this one call
 ```
 
+`call()`, `bind()` and `bindTo()` accept closures with `use (...)` variables and closures that
+never mention `$this`; the rebound copy owns its own captures. A `static` closure bound to an
+object is copied, where PHP warns and returns `null`.
+
 A closure defined outside any class may also reference `$this` and be bound
 later — the canonical "scope-stealing" accessor:
 
